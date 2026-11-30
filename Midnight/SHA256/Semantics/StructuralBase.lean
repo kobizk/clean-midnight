@@ -180,7 +180,8 @@ private theorem tables_columns : Synthesis.tableOperations.loadedTableColumns =
 private theorem tables_copies (index : Nat) (prior : List Cell) :
     Synthesis.tableOperations.CopyCellsAssigned index prior := by
   simp only [Synthesis.tableOperations, Operations.CopyCellsAssigned,
-    Operations.copyCellsAssignedFrom_loadTable_iff, Operations.copyCellsAssignedFrom_nil_iff]
+    Operations.CopyCellsAssignedFrom, Operations.assignedFrom_loadTable_iff,
+    Operations.assignedFrom_nil_iff]
 
 private theorem tables_fixed : Synthesis.tableOperations.Forall Operation.FixedAssignmentsAgree := by
   simp only [Synthesis.tableOperations, List.forall_cons, List.forall_nil,
@@ -243,6 +244,24 @@ private theorem unique_fixed_check :
   decide +kernel
 
 set_option maxRecDepth 100000 in
+private theorem unique_advice_check :
+    Chips.SynthesisShapeLawful.uniqueAdviceCheck StructuralComposition.fullChunk = true := by
+  decide +kernel
+
+private theorem tables_advice_distinct : Synthesis.tableOperations.AdviceWritesDistinct := by
+  simp only [Synthesis.tableOperations, Operations.AdviceWritesDistinct,
+    List.forall_cons, List.forall_nil, Operation.AdviceWritesDistinct, and_self]
+
+theorem adviceWritesDistinct : source.AdviceWritesDistinct := by
+  change (Chips.Synthesis.scheduleToOperations Synthesis.schedule activation ++
+    Synthesis.tableOperations).AdviceWritesDistinct
+  rw [Operations.AdviceWritesDistinct, List.forall_append]
+  exact ⟨Chips.SynthesisShapeLawful.advice_distinct_of_shape Synthesis.schedule activation
+    activation_only_enables StructuralComposition.fullChunk StructuralComposition.sourceShape
+    ((Chips.SynthesisShapeLawful.uniqueAdviceCheck_iff _).mp unique_advice_check),
+    tables_advice_distinct⟩
+
+set_option maxRecDepth 100000 in
 private theorem fixed_columns_disjoint :
     ([⟨11⟩, ⟨12⟩, ⟨13⟩, ⟨14⟩, ⟨15⟩] : List (Column .fixed)).Disjoint
       (Chips.SynthesisShapeLawful.fixedColumns StructuralComposition.fullChunk) := by
@@ -252,7 +271,7 @@ private theorem fixed_columns_disjoint :
 theorem copies : source.CopyCellsAssigned 0 [] := by
   change (Chips.Synthesis.scheduleToOperations Synthesis.schedule activation ++
     Synthesis.tableOperations).CopyCellsAssignedFrom 0 []
-  apply Operations.CopyCellsAssignedFrom.append
+  apply Operations.AssignedFrom.append
   · exact Chips.SynthesisShapeLawful.copy_of_shape Synthesis.schedule activation
       activation_only_enables StructuralComposition.fullChunk StructuralComposition.sourceShape 0 []
       (Midnight.Math.Operations.RegionalCopy.sound StructuralCopyTable.table _ StructuralCopies.checked)

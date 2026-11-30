@@ -1,5 +1,6 @@
 import Midnight.SHA256.Semantics.Preimage
 import Midnight.SHA256.Semantics.Structural
+import Midnight.SHA256.Semantics.WitnessReads
 import Clean.Halo2.Formal
 
 /-! The fixed Midnight SHA-256 preimage example as a Clean assertion bundle. `formal` takes the
@@ -99,6 +100,21 @@ private theorem regionCount_replicate (n : ℕ) :
     rw [List.replicate_succ, Operations.regionCount, ih]
     omega
 
+private theorem replicate_consumedCellsAssigned (n : ℕ) (self : RegionIndex) :
+    Operations.ConsumedCellsAssigned (List.replicate n (.region "" [] : Operation F)) self [] := by
+  induction n generalizing self with
+  | zero => exact .nil self []
+  | succ n ih =>
+    rw [List.replicate_succ, Operations.ConsumedCellsAssigned, Operations.assignedFrom_region_iff]
+    exact ⟨RegionOperations.AssignedFrom.nil _, ih (self + 1)⟩
+
+private theorem blank_adviceWritesDistinct (self : RegionIndex) :
+    (blank.operations self).AdviceWritesDistinct := by
+  rw [Operations.AdviceWritesDistinct, List.forall_iff_forall_mem]
+  intro operation hoperation
+  rw [mem_blank hoperation]
+  exact List.nodup_nil
+
 /-- The assertion from empty counts, where its absolute columns are configure's. -/
 def synthesizeFrom (start : ConfigureCounts) (_ : Var unit F) : Circuit F (Var unit F) :=
   if start = {} then assertion else blank
@@ -173,19 +189,27 @@ program and arbitrary region starts; nothing is required of the caller. -/
       intro operation hoperation
       rw [mem_blank hoperation]
       trivial
-  copyCellsAssigned := by
+  consumedCellsAssigned := by
     rintro ⟨⟩ counts _ input self
     simp only [configure_output]
     by_cases hstart : counts = {}
     · rw [hstart, synthesizeFrom_empty, assertion_operations]
+      rw [Operations.ConsumedCellsAssigned, Operations.assignedFrom_consumes_iff]
+      refine ⟨?_, WitnessReads.circuit_readsAssigned self⟩
       unfold circuit
       exact Structural.copies privatePrograms self
+    · rw [synthesizeFrom_of_ne hstart, blank_operations]
+      exact replicate_consumedCellsAssigned 690 self
+  adviceWritesConsistent := by
+    rintro ⟨⟩ counts _ _ input self
+    simp only [configure_output]
+    by_cases hstart : counts = {}
+    · rw [hstart, synthesizeFrom_empty, assertion_operations]
+      unfold circuit
+      exact Operations.AdviceWritesDistinct.toConsistent self
+        (Structural.adviceWritesDistinct privatePrograms self)
     · rw [synthesizeFrom_of_ne hstart]
-      apply Operations.copyCellsAssignedFrom_of_forall_copiedCells_eq_nil
-      rw [List.forall_iff_forall_mem]
-      intro operation hoperation
-      rw [mem_blank hoperation]
-      rfl
+      exact Operations.AdviceWritesDistinct.toConsistent self (blank_adviceWritesDistinct self)
   fixedWritesLawful := by
     rintro ⟨⟩ counts _ input self
     simp only [configure_output]
@@ -272,12 +296,20 @@ program and arbitrary region starts. No caller-owned copy endpoint is required. 
     simp only [List.append_nil]
     unfold circuit
     exact Structural.registered privatePrograms self
-  copyCellsAssigned := by
+  consumedCellsAssigned := by
     intro config counts provenance input self
-    change (assertion.operations self).CopyCellsAssigned self []
-    rw [assertion_operations]
+    change (assertion.operations self).ConsumedCellsAssigned self []
+    rw [assertion_operations, Operations.ConsumedCellsAssigned, Operations.assignedFrom_consumes_iff]
+    refine ⟨?_, WitnessReads.circuit_readsAssigned self⟩
     unfold circuit
     exact Structural.copies privatePrograms self
+  adviceWritesConsistent := by
+    intro config counts _ _ input self
+    change (assertion.operations self).AdviceWritesConsistentFrom self
+    rw [assertion_operations]
+    unfold circuit
+    exact Operations.AdviceWritesDistinct.toConsistent self
+      (Structural.adviceWritesDistinct privatePrograms self)
   fixedWritesLawful := by
     intro config counts provenance input self
     change (assertion.operations self).FixedWritesLawful ([] ++ [])

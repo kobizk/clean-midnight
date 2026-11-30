@@ -62,4 +62,10 @@ theorem lookupAnchors (input : Vector (WitgenIR F 1) 24) (self : RegionIndex)
   Operations.LookupSelectorsAnchoredBy.of_registered_auxiliarySelectors_nil
     (registered input self) (List.forall_iff_forall_mem.mpr StructuralBase.noAuxiliary) anchor
 
+theorem adviceWritesDistinct (input : Vector (WitgenIR F 1) 24) (self : RegionIndex) :
+    ((WitnessCircuit.preimageCircuit input).operations self).AdviceWritesDistinct := by
+  apply (WitnessErasure.adviceWritesDistinct _).mp
+  rw [SourceRelocation.preimage_operations]
+  exact (Chips.Relocation.adviceWritesDistinct _ _).mpr StructuralBase.adviceWritesDistinct
+
 end Midnight.SHA256.Semantics.Structural

@@ -1,5 +1,6 @@
 import Clean.Halo2.Operations.FixedWrites
 import Clean.Halo2.Operations.LookupSelectors
+import Clean.Halo2.Operations.AdviceWrites
 
 /-! Region-index relocation of structural operations. Assignment coordinates,
 configured equations and lookup tuples are unchanged; explicit copy endpoints
@@ -76,19 +77,24 @@ theorem region_copyAssigned (offset region : Nat) (available : List Cell) (ops :
     (regionOperations offset ops).CopyCellsAssignedFrom (offset + region) (available.map (cell offset)) := by
   induction lawful with
   | nil available => exact .nil _
-  | assignAdvice available column row compute rest next ih =>
-      exact .assignAdvice _ _ _ _ _ ih
-  | assignFixed available column row value rest next ih =>
-      exact .assignFixed _ _ _ _ _ ih
-  | enableGate available gate row rest next ih => exact .enableGate _ _ _ _ ih
-  | enableLookup available lookup selectors row rest next ih => exact .enableLookup _ _ _ _ _ ih
-  | constrainEqual available left right rest hl hr next ih =>
-      exact .constrainEqual _ _ _ _ (List.mem_map.mpr ⟨left,hl,rfl⟩)
-        (List.mem_map.mpr ⟨right,hr,rfl⟩) ih
-  | constrainConstant available source value rest hs next ih =>
-      exact .constrainConstant _ _ _ _ (List.mem_map.mpr ⟨source,hs,rfl⟩) ih
-  | constrainInstance available source column row rest hs next ih =>
-      exact .constrainInstance _ _ _ _ _ (List.mem_map.mpr ⟨source,hs,rfl⟩) ih
+  | cons available op rest cells hconsumes havailable _ ih =>
+      rw [RegionOperation.mem_copies_iff] at hconsumes
+      subst hconsumes
+      cases op with
+      | assignAdvice column row compute => exact .assignAdvice _ _ _ _ _ ih
+      | assignFixed column row value => exact .assignFixed _ _ _ _ _ ih
+      | enableGate gate row => exact .enableGate _ _ _ _ ih
+      | enableLookup lookup selectors row => exact .enableLookup _ _ _ _ _ ih
+      | constrainEqual left right =>
+          exact .constrainEqual _ _ _ _
+            (List.mem_map.mpr ⟨left, havailable left (by simp [RegionOperation.copiedCells]), rfl⟩)
+            (List.mem_map.mpr ⟨right, havailable right (by simp [RegionOperation.copiedCells]), rfl⟩) ih
+      | constrainConstant source value =>
+          exact .constrainConstant _ _ _ _
+            (List.mem_map.mpr ⟨source, havailable source (by simp [RegionOperation.copiedCells]), rfl⟩) ih
+      | constrainInstance source column row =>
+          exact .constrainInstance _ _ _ _ _
+            (List.mem_map.mpr ⟨source, havailable source (by simp [RegionOperation.copiedCells]), rfl⟩) ih
 
 theorem copyAssigned (offset region : Nat) (available : List Cell) (ops : Operations F)
     (lawful : ops.CopyCellsAssignedFrom region available) :
@@ -96,7 +102,7 @@ theorem copyAssigned (offset region : Nat) (available : List Cell) (ops : Operat
   induction lawful with
   | nil region available => exact .nil _ _
   | region region available name body rest head tail ih =>
-      apply Operations.CopyCellsAssignedFrom.region
+      apply Operations.AssignedFrom.region
       · exact region_copyAssigned offset region available body head
       · simpa only [operations, region_assignedAfter, Nat.add_assoc] using ih
   | constrainInstance region available source column row rest hs next ih =>
@@ -200,5 +206,23 @@ theorem lookup (offset : Nat) (ops : Operations F) :
   | cons op rest ih =>
       cases op <;> simp only [operations, List.map_cons, operation, FloorPlanner.synthesisSummary,
         region_summary] at * <;> rw [ih]
+
+@[simp] theorem region_adviceWrites (offset : Nat) (ops : RegionOperations F) :
+    (regionOperations offset ops).adviceWrites = ops.adviceWrites := by
+  induction ops with
+  | nil => rfl
+  | cons op rest ih =>
+      cases op <;> simp only [regionOperations, List.map_cons, regionOperation,
+        RegionOperations.adviceWrites_cons, RegionOperation.adviceWrites] <;>
+        exact congrArg (_ ++ ·) ih
+
+theorem adviceWritesDistinct (offset : Nat) (ops : Operations F) :
+    (operations offset ops).AdviceWritesDistinct ↔ ops.AdviceWritesDistinct := by
+  induction ops with
+  | nil => simp [operations, Operations.AdviceWritesDistinct]
+  | cons op rest ih =>
+      cases op <;> simp only [operations, List.map_cons, operation, Operations.AdviceWritesDistinct,
+        List.forall_cons, Operation.AdviceWritesDistinct, RegionOperations.AdviceWritesDistinct,
+        region_adviceWrites] at * <;> exact and_congr Iff.rfl ih
 
 end Midnight.Chips.Relocation

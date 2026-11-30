@@ -118,6 +118,7 @@ def linearCombination4 (coeff : Inputs F) (constant : F) :
               (⟨3⟩ : Column .advice), (⟨4⟩ : Column .advice)]
           inputCells _ _ input := [input.a.cell, input.b.cell, input.c.cell, input.d.cell] }
       registered := by keygen_registration [synthesize]
+      consumedCellsAssigned := by keygen_registration [synthesize, linearWitness]
       output _ offset _ self := .of self offset ⟨0⟩
       synthesisSummary _ offset _ _ := synthesisSummary offset
       output_eq := by intro _ _ _ _; rfl

@@ -1,6 +1,7 @@
 import Midnight.Chips.SynthesisCheckpoint
 import Clean.Halo2.Operations.Copy
 import Clean.Halo2.Operations.FixedWrites
+import Clean.Halo2.Operations.AdviceWrites
 
 /-! Structural certificates for source schedules with fixed values erased only
 from their proof observation. Copy provenance is insensitive to those values and
@@ -346,5 +347,86 @@ theorem loadedTableColumns_nil (schedule : Array Synthesis.Step)
   induction steps with
   | nil => rfl
   | cons step rest ih => cases step <;> exact ih
+
+/-- Relative advice-cell addresses retained by a shape region. -/
+def adviceAddresses : List ShapeInstruction → List (Nat × Nat)
+  | [] => []
+  | .advice column row :: rest => (column, row) :: adviceAddresses rest
+  | _ :: rest => adviceAddresses rest
+
+/-- Every region has distinct advice-cell addresses. -/
+def UniqueAdvice : List ShapeStep → Prop
+  | [] => True
+  | .region _ instructions :: rest => (adviceAddresses instructions).Nodup ∧ UniqueAdvice rest
+  | .publicInput _ _ :: rest => UniqueAdvice rest
+
+/-- Boolean reflection for `UniqueAdvice`. -/
+def uniqueAdviceCheck : List ShapeStep → Bool
+  | [] => true
+  | .region _ instructions :: rest =>
+      decide (adviceAddresses instructions).Nodup && uniqueAdviceCheck rest
+  | .publicInput _ _ :: rest => uniqueAdviceCheck rest
+
+theorem uniqueAdviceCheck_iff (shape : List ShapeStep) :
+    uniqueAdviceCheck shape = true ↔ UniqueAdvice shape := by
+  induction shape with
+  | nil => simp [uniqueAdviceCheck, UniqueAdvice]
+  | cons step rest ih =>
+    cases step <;> simp only [uniqueAdviceCheck, UniqueAdvice, Bool.and_eq_true,
+      decide_eq_true_eq, ih]
+
+private theorem enables_adviceWrites (ops : RegionOperations F) (enabled : ops.Forall IsEnable) :
+    ops.adviceWrites = [] := by
+  induction ops with
+  | nil => rfl
+  | cons op rest ih =>
+    obtain ⟨head, tail⟩ := (List.forall_cons _ _ _).mp enabled
+    cases op <;> first | contradiction | exact ih tail
+
+private theorem region_adviceWrites (activate : Nat → Nat → RegionOperations F)
+    (enabled : OnlyEnables activate) (instructions : List Synthesis.Instruction) :
+    (lowerRegion activate instructions).adviceWrites =
+      (adviceAddresses (instructions.map SynthesisCheckpoint.instruction)).map
+        (fun address => (⟨address.1⟩, address.2)) := by
+  induction instructions with
+  | nil => rfl
+  | cons instruction rest ih =>
+    cases instruction <;>
+      simp only [lowerRegion, List.flatMap_cons, RegionOperations.adviceWrites_append,
+        lowerInstruction, RegionOperations.adviceWrites_cons,
+        RegionOperation.adviceWrites, List.map_cons, SynthesisCheckpoint.instruction,
+        adviceAddresses, List.nil_append, List.singleton_append] at *
+    · exact congrArg (List.cons _) ih
+    · exact ih
+    · rw [enables_adviceWrites _ (enabled _ _), List.nil_append, ih]
+    · exact ih
+
+theorem lower_advice_distinct (activate : Nat → Nat → RegionOperations F)
+    (enabled : OnlyEnables activate) (steps : List Synthesis.Step)
+    (unique : UniqueAdvice (steps.map SynthesisCheckpoint.step)) :
+    (lower activate steps).AdviceWritesDistinct := by
+  induction steps with
+  | nil => simp [lower, Operations.AdviceWritesDistinct]
+  | cons step rest ih =>
+    cases step with
+    | region name instructions =>
+      refine (List.forall_cons _ _ _).mpr ⟨?_, ih unique.2⟩
+      show ((lowerRegion activate instructions.toList).adviceWrites).Nodup
+      rw [region_adviceWrites activate enabled]
+      exact List.Nodup.map (fun a b h => by
+        cases a; cases b
+        simp only [Prod.mk.injEq, Column.mk.injEq] at h
+        exact Prod.ext h.1 h.2) unique.1
+    | publicInput cell row =>
+      exact (List.forall_cons _ _ _).mpr ⟨trivial, ih unique⟩
+
+theorem advice_distinct_of_shape (schedule : Array Synthesis.Step)
+    (activate : Nat → Nat → RegionOperations F) (enabled : OnlyEnables activate)
+    (shape : List ShapeStep) (observed : SynthesisCheckpoint.shape schedule = shape)
+    (unique : UniqueAdvice shape) :
+    (Synthesis.scheduleToOperations schedule activate).AdviceWritesDistinct := by
+  rw [← lower_eq]
+  apply lower_advice_distinct activate enabled
+  simpa only [← observed, SynthesisCheckpoint.shape] using unique
 
 end Midnight.Chips.SynthesisShapeLawful

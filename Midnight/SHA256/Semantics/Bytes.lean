@@ -164,23 +164,123 @@ instance elaborated : ElaboratedCircuit F Unit Unit field Arithmetic.Inputs
       permutationColumns _ _ := [(⟨0⟩ : Column .advice)]
       inputCells _ _ word := [word.cell] }
   registered := by keygen_registration [configure, expanded, core, row, stamp, rangeRow]
-  copyCellsAssigned := by
+  consumedCellsAssigned := by
     intro config counts _ input self
-    change ((synthesize config input).operations self).CopyCellsAssigned self [input.cell]
-    simp only [synthesize_eq_expanded, expanded, circuit_norm, Operations.CopyCellsAssigned,
-      Operations.copyCellsAssignedFrom_region_iff, Operations.copyCellsAssignedFrom_nil_iff,
-      and_true]
+    change ((synthesize config input).operations self).ConsumedCellsAssigned self [input.cell]
+    rw [Operations.ConsumedCellsAssigned, Operations.assignedFrom_consumes_iff]
     constructor
-    · apply RegionOperations.copyCellsAssignedFrom_of_forall_copiedCells_eq_nil
-      simp [core, row, stamp, rangeRow, circuit_norm, RegionOperation.copiedCells]
-    · simp only [RegionOperations.copyCellsAssignedFrom_constrainEqual_iff,
-        RegionOperations.copyCellsAssignedFrom_nil_iff, and_true]
+    · simp only [synthesize_eq_expanded, expanded, circuit_norm,
+        Operations.assignedFrom_region_iff, Operations.assignedFrom_nil_iff, and_true]
       constructor
-      · rw [RegionOperations.mem_assignedCellsAfter_iff]
-        simp
-      · rw [RegionOperations.mem_assignedCellsAfter_iff]
-        simp [core, row, stamp, rangeRow, circuit_norm,
-          RegionOperations.assignedCells, RegionOperation.assignedCells]
+      · apply RegionOperations.assignedFrom_of_forall_consumes_nil
+        simp [core, row, stamp, rangeRow, circuit_norm, RegionOperation.mem_copies_iff,
+          RegionOperation.copiedCells]
+      · simp only [RegionOperations.copyCellsAssignedFrom_constrainEqual_iff,
+          RegionOperations.assignedFrom_nil_iff, and_true]
+        constructor
+        · rw [RegionOperations.mem_assignedCellsAfter_iff]
+          simp
+        · rw [RegionOperations.mem_assignedCellsAfter_iff]
+          simp [core, row, stamp, rangeRow, circuit_norm,
+            RegionOperations.assignedCells, RegionOperation.assignedCells]
+    · have hbyte : ∀ i c, c ∈ Witgen.fieldReads (byteExpr input i) → c = input := by
+        intro i c hc
+        simp only [byteExpr, WitnessIR.limb, WitnessIR.readNat, Witgen.fieldReads, Witgen.u64Reads,
+          List.append_nil, List.mem_singleton] at hc
+        exact hc
+      have hrem : ∀ i c, c ∈ Witgen.fieldReads (remainingExpr input i) → c = input := by
+        intro i
+        induction i with
+        | zero =>
+          intro c hc
+          simp only [remainingExpr, Witgen.fieldReads, List.mem_singleton] at hc
+          exact hc
+        | succ k ih =>
+          intro c hc
+          simp only [remainingExpr, HSub.hSub, Sub.sub, HAdd.hAdd, Add.add, HMul.hMul, Mul.mul,
+            Witgen.fieldReads, List.nil_append, List.mem_append] at hc
+          rcases hc with h | h
+          · exact ih c h
+          · exact hbyte k c h
+      have hread : ∀ (col : Column .advice) (r : Nat) (e : FExpr F) (a : List Cell),
+          input.cell ∈ a → (∀ c ∈ Witgen.fieldReads e, c = input) →
+          RegionOperation.ConsumesFrom RegionOperation.Reads a
+            (.assignAdvice col r (.ofFExpr e)) := by
+        intro col r e a ha he
+        rw [RegionOperation.consumesFrom_reads_iff]
+        exact ⟨Witgen.fieldReads e, witnessFunctionSupport_ofFExpr e,
+          fun c hc _ => he c hc ▸ ha⟩
+      simp only [synthesize_eq_expanded, expanded, circuit_norm,
+        Operations.assignedFrom_region_iff, Operations.assignedFrom_nil_iff, and_true]
+      constructor
+      · simp only [core, row, stamp, rangeRow, circuit_norm,
+          RegionOperations.assignedFrom_cons_iff, RegionOperations.assignedFrom_nil_iff,
+          RegionOperation.assignedCells, List.singleton_append, List.nil_append, and_true]
+        refine ⟨hread _ _ _ _ (by simp) (hrem 0), hread _ _ _ _ (by simp) (hbyte 0),
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          hread _ _ _ _ (by simp) (hrem 1), hread _ _ _ _ (by simp) (hbyte 1),
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          hread _ _ _ _ (by simp) (hrem 2), hread _ _ _ _ (by simp) (hbyte 2),
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          hread _ _ _ _ (by simp) (hrem 3), hread _ _ _ _ (by simp) (hbyte 3),
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff],
+          by simp [RegionOperation.consumesFrom_reads_iff]⟩
+      · simp [RegionOperations.assignedFrom_cons_iff, RegionOperations.assignedFrom_nil_iff,
+          RegionOperation.consumesFrom_reads_iff]
+  adviceWritesConsistent := by
+    intro config counts _ _ input self
+    apply Operations.AdviceWritesDistinct.toConsistent
+    change ((synthesize config input).operations self).AdviceWritesDistinct
+    rw [synthesize_eq_expanded]
+    simp only [expanded, core, row, stamp, rangeRow, circuit_norm,
+      Operations.AdviceWritesDistinct, List.forall_cons,
+      Operation.AdviceWritesDistinct, RegionOperations.AdviceWritesDistinct,
+      RegionOperations.adviceWrites, RegionOperation.adviceWrites,
+      List.flatMap_cons, List.flatMap_nil, List.nil_append, List.singleton_append]
+    exact ⟨by decide, List.nodup_nil⟩
   fixedWritesLawful := by
     intro config counts _ input self
     change ((synthesize config input).operations self).FixedWritesLawful []

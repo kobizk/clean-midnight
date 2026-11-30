@@ -48,24 +48,26 @@ private theorem regionLaidOut_of_assigned {region : Nat} {available : List Cell}
     (∀ cell ∈ available, cell.regionIndex ≤ region) → body.all (regionLaidOut region) = true := by
   induction assigned with
   | nil => intro _; rfl
-  | assignAdvice available column row compute rest _ ih | assignFixed available column row compute rest _ ih =>
+  | cons available op rest cells hconsumes havailable _ ih =>
+    rw [RegionOperation.mem_copies_iff] at hconsumes
+    subst hconsumes
     intro bounded
-    simp only [List.all_cons, regionLaidOut, Bool.true_and]
-    refine ih fun cell member => ?_
-    rcases List.mem_cons.mp member with rfl | member
-    · exact Nat.le_refl _
-    · exact bounded cell member
-  | enableGate _ _ _ _ _ ih | enableLookup _ _ _ _ _ _ ih =>
-    intro bounded
-    simpa only [List.all_cons, regionLaidOut, Bool.true_and] using ih bounded
-  | constrainEqual _ _ _ _ left right _ ih =>
-    intro bounded
-    simp only [List.all_cons, regionLaidOut, Bool.and_eq_true, decide_eq_true_eq]
-    exact ⟨⟨bounded _ left, bounded _ right⟩, ih bounded⟩
-  | constrainConstant _ _ _ _ member _ ih | constrainInstance _ _ _ _ _ member _ ih =>
-    intro bounded
-    simp only [List.all_cons, regionLaidOut, Bool.and_eq_true, decide_eq_true_eq]
-    exact ⟨bounded _ member, ih bounded⟩
+    cases op with
+    | assignAdvice column row compute | assignFixed column row compute =>
+      simp only [List.all_cons, regionLaidOut, Bool.true_and]
+      refine ih fun cell member => ?_
+      rcases List.mem_cons.mp member with rfl | member
+      · exact Nat.le_refl _
+      · exact bounded cell member
+    | enableGate _ _ | enableLookup _ _ _ =>
+      simpa only [List.all_cons, regionLaidOut, Bool.true_and] using ih bounded
+    | constrainEqual left right =>
+      simp only [List.all_cons, regionLaidOut, Bool.and_eq_true, decide_eq_true_eq]
+      exact ⟨⟨bounded _ (havailable left (by simp [RegionOperation.copiedCells])),
+        bounded _ (havailable right (by simp [RegionOperation.copiedCells]))⟩, ih bounded⟩
+    | constrainConstant source _ | constrainInstance source _ _ =>
+      simp only [List.all_cons, regionLaidOut, Bool.and_eq_true, decide_eq_true_eq]
+      exact ⟨bounded _ (havailable source (by simp [RegionOperation.copiedCells])), ih bounded⟩
 
 /-- Copy provenance (every endpoint assigned before its copy) implies `laidOut`. -/
 theorem laidOut_of_assigned {ops : Operations F} (assigned : ops.CopyCellsAssigned 0 []) :

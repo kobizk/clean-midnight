@@ -42,19 +42,15 @@ theorem keygen (ops : Operations F)
       exact ih _
 
 theorem region_copyAssigned (region : Nat) (available : List Cell) (ops : RegionOperations F) :
-    RegionOperations.CopyCellsAssignedFrom region available (ops.map regionOperation) ↔
+    RegionOperations.CopyCellsAssignedFrom (ops.map regionOperation) region available ↔
       ops.CopyCellsAssignedFrom region available := by
   induction ops generalizing available with
   | nil => rfl
   | cons op rest ih =>
       cases op <;> simp only [List.map_cons, regionOperation,
-        RegionOperations.copyCellsAssignedFrom_assignAdvice_iff,
-        RegionOperations.copyCellsAssignedFrom_assignFixed_iff,
-        RegionOperations.copyCellsAssignedFrom_enableGate_iff,
-        RegionOperations.copyCellsAssignedFrom_enableLookup_iff,
-        RegionOperations.copyCellsAssignedFrom_constrainEqual_iff,
-        RegionOperations.copyCellsAssignedFrom_constrainConstant_iff,
-        RegionOperations.copyCellsAssignedFrom_constrainInstance_iff, ih]
+        RegionOperations.CopyCellsAssignedFrom, RegionOperations.assignedFrom_cons_iff,
+        RegionOperation.consumesFrom_copies_iff, RegionOperation.assignedCells] at * <;>
+        exact and_congr Iff.rfl (ih _)
 
 theorem copyAssigned (region : Nat) (available : List Cell) (ops : Operations F) :
     (operations ops).CopyCellsAssignedFrom region available ↔
@@ -63,10 +59,13 @@ theorem copyAssigned (region : Nat) (available : List Cell) (ops : Operations F)
   | nil => rfl
   | cons op rest ih =>
       cases op <;> simp only [operations, List.map_cons, operation,
-        Operations.copyCellsAssignedFrom_region_iff,
-        Operations.copyCellsAssignedFrom_constrainInstance_iff,
-        Operations.copyCellsAssignedFrom_loadTable_iff, region_assignedAfter, region_copyAssigned] at *
-        <;> rw [ih]
+        Operations.CopyCellsAssignedFrom,
+        Operations.assignedFrom_region_iff,
+        Operations.assignedFrom_constrainInstance_iff,
+        Operations.assignedFrom_loadTable_iff, region_assignedAfter] at *
+      · exact and_congr (region_copyAssigned region available _) (ih _ _)
+      · exact and_congr Iff.rfl (ih _ _)
+      · exact ih _ _
 
 @[simp] theorem fixed_member (ops : RegionOperations F)
     (column : Column .fixed) (row : Nat) (value : F) :
@@ -161,5 +160,22 @@ theorem lookup (ops : Operations F) :
   | cons op rest ih =>
       cases op <;> simp only [operations, List.map_cons, operation, FloorPlanner.synthesisSummary,
         region_summary] at * <;> rw [ih]
+
+@[simp] theorem region_adviceWrites (ops : RegionOperations F) :
+    RegionOperations.adviceWrites (ops.map regionOperation) = ops.adviceWrites := by
+  induction ops with
+  | nil => rfl
+  | cons op rest ih =>
+      cases op <;> simp only [List.map_cons, regionOperation,
+        RegionOperations.adviceWrites_cons, RegionOperation.adviceWrites, ih]
+
+theorem adviceWritesDistinct (ops : Operations F) :
+    (operations ops).AdviceWritesDistinct ↔ ops.AdviceWritesDistinct := by
+  induction ops with
+  | nil => simp [operations, Operations.AdviceWritesDistinct]
+  | cons op rest ih =>
+      cases op <;> simp only [operations, List.map_cons, operation, Operations.AdviceWritesDistinct,
+        List.forall_cons, Operation.AdviceWritesDistinct, RegionOperations.AdviceWritesDistinct,
+        region_adviceWrites] at * <;> exact and_congr Iff.rfl ih
 
 end Midnight.SHA256.WitnessErasure

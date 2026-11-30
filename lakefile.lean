@@ -32,6 +32,6 @@ lean_lib EthLib where
   roots := #[`EthLib.Cryptography.Hash.Blake2b]
   allowNonModules := true
 
--- Clean (Halo2-Clean + Midnight extensions + ComputableWitnesses/WritesConsistent, PR #528).
+-- Clean (Halo2-Clean + Midnight extensions + ComputableWitnesses/WritesConsistent, PRs #528/#529).
 require Clean from git
-  "https://github.com/Verified-zkEVM/clean.git" @ "e777f353f16e705b441b12f4c0c1442292f8945e"
+  "https://github.com/Verified-zkEVM/clean.git" @ "f8b5502aa4d96a9c06a0e8ae1261e869ecc3fb6f"
