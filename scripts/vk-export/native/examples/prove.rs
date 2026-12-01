@@ -31,9 +31,19 @@ use rand_core::OsRng;
 use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha256};
 
-/// The witness program's environment: the cells written so far and the message as the one hint row.
-/// `Fast.ordered` admits reads of earlier assignments only, so any other read is an error.
-struct Env { cells: HashMap<(u64, usize, usize), Fq>, hint_key: String, hint_width: usize, message: Vec<Fq>, modulus: BigUint }
+/// The witness program's environment: seeded fixed tables/cells, the public digest on instance
+/// column 1, the cells written so far, and the message as the one hint row. Matches `Rust.initial`
+/// and `Execute.run`: non-advice reads use the seeded initial values, and reads of unassigned
+/// advice cells panic.
+struct Env {
+    cells: HashMap<(u64, usize, usize), Fq>,
+    fixed_tables: HashMap<usize, Vec<Fq>>,
+    digest: Vec<Fq>,
+    hint_key: String,
+    hint_width: usize,
+    message: Vec<Fq>,
+    modulus: BigUint,
+}
 
 /// A decimal magnitude, exact (Lean writes field constants as strings, naturals as numbers).
 fn big(v: &Json) -> BigUint {
@@ -43,14 +53,24 @@ fn big(v: &Json) -> BigUint {
 
 impl Env {
     fn of_nat(&self, n: &BigUint) -> Fq { Fq::from_str_vartime(&(n % &self.modulus).to_string()).unwrap() }
-    /// Clean's `FExprOver` schema, in the fragment `Reads.field` admits.
+    /// Clean's `FExprOver` schema, in the exportable fragment (`Rust.exportableProgram`).
     fn field(&self, e: &Json) -> Fq {
         let f = |k: &str| self.field(&e[k]);
         match e["type"].as_str().unwrap() {
             "expr" => {
                 let c = &e["expr"];
-                let key = (c["kind"].as_u64().unwrap(), num(&c["column"]), num(&c["row"]));
-                *self.cells.get(&key).unwrap_or_else(|| panic!("read of unassigned cell {key:?}"))
+                let (kind, column, row) = (c["kind"].as_u64().unwrap(), num(&c["column"]), num(&c["row"]));
+                match kind {
+                    0 => *self.cells.get(&(0, column, row))
+                        .unwrap_or_else(|| panic!("read of unassigned advice cell ({column}, {row})")),
+                    1 => if let Some(values) = self.fixed_tables.get(&column) {
+                        values.get(row).copied().unwrap_or(values[0])
+                    } else {
+                        self.cells.get(&(1, column, row)).copied().unwrap_or(Fq::ZERO)
+                    },
+                    2 => if column == 1 && row < self.digest.len() { self.digest[row] } else { Fq::ZERO },
+                    other => panic!("column kind {other}"),
+                }
             }
             "const" => self.of_nat(&big(&e["value"])),
             "add" => f("lhs") + f("rhs"),
@@ -85,17 +105,53 @@ impl Env {
     }
 }
 
-/// Runs the assignments in order; returns the advice cells (column, row, value) in that order.
-fn witness(w: &Json, message: &[u8]) -> Vec<(usize, usize, Fq)> {
+/// Runs the assignments in order from the `Rust.initial` seed; allows idempotent/equal-valued
+/// rewrites and returns the deduplicated advice cells `(column, row, value)` in first-write order.
+fn witness(w: &Json, message: &[u8], digest: &[Fq]) -> Vec<(usize, usize, Fq)> {
     let modulus = BigUint::parse_bytes(Fq::MODULUS.trim_start_matches("0x").as_bytes(), 16).unwrap();
-    let mut env = Env { cells: HashMap::new(), hint_key: w["hint"]["key"].as_str().unwrap().into(),
-        hint_width: num(&w["hint"]["width"]), message: message.iter().map(|&b| Fq::from(b as u64)).collect(), modulus };
+    let mut fixed_tables: HashMap<usize, Vec<Fq>> = HashMap::new();
+    if let Some(tables) = w.get("fixed_tables").and_then(Json::as_object) {
+        for (col, vals) in tables {
+            let values: Vec<Fq> = list(vals).iter().map(field).collect();
+            if !values.is_empty() {
+                fixed_tables.insert(col.parse().expect("fixed table column index"), values);
+            }
+        }
+    }
+    let mut cells: HashMap<(u64, usize, usize), Fq> = HashMap::new();
+    if let Some(fixed) = w.get("fixed_cells").and_then(Json::as_array) {
+        for c in fixed {
+            let (col, row, val) = (num(&c[0]), num(&c[1]), field(&c[2]));
+            if let Some(prev) = cells.insert((1, col, row), val) {
+                assert_eq!(prev, val, "fixed cell ({col}, {row}) seeded with conflicting values");
+            }
+        }
+    }
+    let mut env = Env {
+        cells,
+        fixed_tables,
+        digest: digest.to_vec(),
+        hint_key: w["hint"]["key"].as_str().unwrap().into(),
+        hint_width: num(&w["hint"]["width"]),
+        message: message.iter().map(|&b| Fq::from(b as u64)).collect(),
+        modulus,
+    };
     let mut advice = vec![];
     for a in list(&w["assignments"]) {
         let (kind, column, row) = (a[0].as_u64().unwrap(), num(&a[1]), num(&a[2]));
+        assert!(kind == 0 || kind == 1, "unexpected assignment column kind {kind}");
         let value = env.field(&a[3]);
-        assert!(env.cells.insert((kind, column, row), value).is_none(), "cell written twice");
-        if kind == 0 { advice.push((column, row, value)); }
+        if kind == 1 {
+            if let Some(values) = env.fixed_tables.get(&column) {
+                let expected = values.get(row).copied().unwrap_or(values[0]);
+                assert_eq!(expected, value, "fixed cell ({column}, {row}) conflicts with loaded table");
+            }
+        }
+        if let Some(prev) = env.cells.insert((kind, column, row), value) {
+            assert_eq!(prev, value, "cell ({kind}, {column}, {row}) overwritten with conflicting value");
+        } else if kind == 0 {
+            advice.push((column, row, value));
+        }
     }
     advice
 }
@@ -191,7 +247,7 @@ fn prove<P: FloorPlanner>(
     // The contract's public input (Rust.lean's `initial`), however the circuit copies to it.
     let mut instances = vec![vec![], digest.iter().map(|&b| Fq::from(b as u64)).collect::<Vec<_>>()];
     let start = Instant::now();
-    let mut cells = witness(&w, &message);
+    let mut cells = witness(&w, &message, &instances[1]);
     let witness_ms = start.elapsed().as_millis();
     // Lean's evaluation of the same program, cell for cell.
     let lean_mismatches = lean.map(|path| {
