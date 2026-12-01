@@ -51,11 +51,15 @@ fn big(v: &Json) -> BigUint {
         .expect("decimal constant")
 }
 
+/// A `let`-step binding in structured `WitgenIR`: either a field element or a `u64`.
+#[derive(Clone, Copy)]
+enum Local { Field(Fq), U64(u64) }
+
 impl Env {
     fn of_nat(&self, n: &BigUint) -> Fq { Fq::from_str_vartime(&(n % &self.modulus).to_string()).unwrap() }
-    /// Clean's `FExprOver` schema, in the exportable fragment (`Rust.exportableProgram`).
-    fn field(&self, e: &Json) -> Fq {
-        let f = |k: &str| self.field(&e[k]);
+    /// Clean's full structured `FExprOver` schema (matching `Clean/Circuit/WitnessIR.lean`).
+    fn field(&self, e: &Json, locals: &[Local]) -> Fq {
+        let f = |k: &str| self.field(&e[k], locals);
         match e["type"].as_str().unwrap() {
             "expr" => {
                 let c = &e["expr"];
@@ -73,23 +77,39 @@ impl Env {
                 }
             }
             "const" => self.of_nat(&big(&e["value"])),
+            "localVar" => match locals.get(num(&e["index"])) {
+                Some(Local::Field(x)) => *x,
+                _ => Fq::ZERO,
+            },
             "add" => f("lhs") + f("rhs"),
             "mul" => f("lhs") * f("rhs"),
             "inv" => f("arg").invert().unwrap_or(Fq::ZERO),
-            "ofU64" => Fq::from(self.u64_expr(&e["arg"])),
+            "ofU64" => Fq::from(self.u64_expr(&e["arg"], locals)),
+            "ite" => if self.bexpr(&e["cond"], locals) { f("then") } else { f("else") },
+            "listGet" => usize::try_from(self.u64_expr(&e["index"], locals)).ok()
+                .and_then(|i| list(&e["items"]).get(i))
+                .map(|x| self.field(x, locals))
+                .unwrap_or(Fq::ZERO),
+            // Halo2 `WitgenEnv.data _ := .empty F`, so `dataGet` always evaluates to 0.
+            "dataGet" => Fq::ZERO,
             // `hintFor`: one row of the message bytes under its key and width, else no rows (zeros).
             "hintGet" => if e["table"].as_str() == Some(&self.hint_key) && num(&e["width"]) == self.hint_width
-                && self.u64_expr(&e["row"]) == 0 { self.message[num(&e["col"])] } else { Fq::ZERO },
+                && self.u64_expr(&e["row"], locals) == 0 { self.message[num(&e["col"])] } else { Fq::ZERO },
             other => panic!("field node {other}"),
         }
     }
-    fn u64_expr(&self, e: &Json) -> u64 {
-        let ab = || (self.u64_expr(&e["lhs"]), self.u64_expr(&e["rhs"]));
+    fn u64_expr(&self, e: &Json, locals: &[Local]) -> u64 {
+        let ab = || (self.u64_expr(&e["lhs"], locals), self.u64_expr(&e["rhs"], locals));
         match e["type"].as_str().unwrap() {
             "const" => e["value"].as_u64()
                 .or_else(|| e["value"].as_str().and_then(|s| s.parse().ok()))
                 .unwrap_or_else(|| panic!("u64 constant {e}")),
-            "val" => u64::from_le_bytes(self.field(&e["arg"]).to_repr().as_ref()[..8].try_into().unwrap()),
+            "val" => u64::from_le_bytes(self.field(&e["arg"], locals).to_repr().as_ref()[..8].try_into().unwrap()),
+            "idx" => 0,
+            "localVar" => match locals.get(num(&e["index"])) {
+                Some(Local::U64(n)) => *n,
+                _ => 0,
+            },
             "add" => { let (a, b) = ab(); a.wrapping_add(b) }
             "mul" => { let (a, b) = ab(); a.wrapping_mul(b) }
             // Lean's `UInt64`: x / 0 = 0, x % 0 = x; shifts mask the count mod 64.
@@ -100,7 +120,32 @@ impl Env {
             "xor" => { let (a, b) = ab(); a ^ b }
             "shiftLeft" => { let (a, b) = ab(); a.wrapping_shl(b as u32) }
             "shiftRight" => { let (a, b) = ab(); a.wrapping_shr(b as u32) }
+            "ite" => if self.bexpr(&e["cond"], locals) {
+                self.u64_expr(&e["then"], locals)
+            } else {
+                self.u64_expr(&e["else"], locals)
+            },
             other => panic!("u64 node {other}"),
+        }
+    }
+    fn bexpr(&self, e: &Json, locals: &[Local]) -> bool {
+        match e["type"].as_str().unwrap() {
+            "true" => true,
+            "false" => false,
+            "eq" => self.field(&e["lhs"], locals) == self.field(&e["rhs"], locals),
+            "u64Eq" => self.u64_expr(&e["lhs"], locals) == self.u64_expr(&e["rhs"], locals),
+            "u64Lt" => self.u64_expr(&e["lhs"], locals) < self.u64_expr(&e["rhs"], locals),
+            "lt" => BigUint::from_bytes_le(self.field(&e["lhs"], locals).to_repr().as_ref())
+                < BigUint::from_bytes_le(self.field(&e["rhs"], locals).to_repr().as_ref()),
+            "bit" => {
+                let i = num(&e["bit"]);
+                let repr = self.field(&e["arg"], locals).to_repr();
+                let b = repr.as_ref();
+                i < b.len() * 8 && ((b[i / 8] >> (i % 8)) & 1) == 1
+            }
+            "not" => !self.bexpr(&e["arg"], locals),
+            "and" => self.bexpr(&e["lhs"], locals) && self.bexpr(&e["rhs"], locals),
+            other => panic!("bool node {other}"),
         }
     }
 }
@@ -140,7 +185,18 @@ fn witness(w: &Json, message: &[u8], digest: &[Fq]) -> Vec<(usize, usize, Fq)> {
     for a in list(&w["assignments"]) {
         let (kind, column, row) = (a[0].as_u64().unwrap(), num(&a[1]), num(&a[2]));
         assert!(kind == 0 || kind == 1, "unexpected assignment column kind {kind}");
-        let value = env.field(&a[3]);
+        let mut locals = vec![];
+        if let Some(steps) = a.get(4).and_then(Json::as_array) {
+            for s in steps {
+                let local = match s["kind"].as_str().unwrap() {
+                    "field" => Local::Field(env.field(&s["expr"], &locals)),
+                    "u64" => Local::U64(env.u64_expr(&s["expr"], &locals)),
+                    other => panic!("step kind {other}"),
+                };
+                locals.push(local);
+            }
+        }
+        let value = env.field(&a[3], &locals);
         if kind == 1 {
             if let Some(values) = env.fixed_tables.get(&column) {
                 let expected = values.get(row).copied().unwrap_or(values[0]);

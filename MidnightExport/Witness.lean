@@ -7,10 +7,11 @@ import Std.Data.TreeMap
 /-! The witness program of a SHA-256 contract circuit, for a prover without Lean
 (`scripts/vk-export --witgen`, Rust's `examples/prove.rs`): `witgen.json` holds the contract's
 flattened assignments (`Operations.assignments`) at the key's placement together with the seeded
-fixed tables and explicit `assignFixed` cells matching `Rust.initial`. The export checks that every
-assignment lies in the supported `FExpr`/`U64Expr` fragment and that every `.advice` cell read was
-written by an earlier assignment (non-advice `.fixed` and `.instance` reads come from the seeded
-initial environment); idempotent/equal-valued rewrites are allowed and checked for consistency.
+fixed tables and explicit `assignFixed` cells matching `Rust.initial`. The export accepts every
+structured `.ir` `WitgenIR F 1` program (rejecting only `.native` Lean closures), checks that every
+`.advice` cell read was written by an earlier assignment (non-advice `.fixed` and `.instance` reads
+come from the seeded initial environment), and allows idempotent/equal-valued rewrites checked for
+consistency.
 
 For each message it also evaluates them in Lean into `prove/HEX/witness.json`, a cross-check for
 Rust's interpreter. Written cells are kept in a tree: `Execute.run`'s closure chain reads in
@@ -131,51 +132,91 @@ def orderedAdviceReads (place : RegionIndex → Nat) (assignments : List (Assign
 
 mutual
 
-private def fExprToJson [ToJson F] (enc : AssignedCell F → Json) : FExpr F → Except String Json
-  | .expr e => pure (Json.mkObj [("type", "expr"), ("expr", enc e)])
-  | .const c => pure (Json.mkObj [("type", "const"), ("value", Lean.toJson c)])
-  | .add x y => return Json.mkObj [("type", "add"), ("lhs", ← fExprToJson enc x), ("rhs", ← fExprToJson enc y)]
-  | .mul x y => return Json.mkObj [("type", "mul"), ("lhs", ← fExprToJson enc x), ("rhs", ← fExprToJson enc y)]
-  | .inv x => return Json.mkObj [("type", "inv"), ("arg", ← fExprToJson enc x)]
-  | .ofU64 n => return Json.mkObj [("type", "ofU64"), ("arg", ← u64ExprToJson enc n)]
-  | .hintGet key n row col => return Json.mkObj [("type", "hintGet"),
+private def fExprToJson [ToJson F] (enc : AssignedCell F → Json) : FExpr F → Json
+  | .expr e => Json.mkObj [("type", "expr"), ("expr", enc e)]
+  | .const c => Json.mkObj [("type", "const"), ("value", Lean.toJson c)]
+  | .localVar i => Json.mkObj [("type", "localVar"), ("index", Lean.toJson i)]
+  | .add x y => Json.mkObj [("type", "add"), ("lhs", fExprToJson enc x), ("rhs", fExprToJson enc y)]
+  | .mul x y => Json.mkObj [("type", "mul"), ("lhs", fExprToJson enc x), ("rhs", fExprToJson enc y)]
+  | .inv x => Json.mkObj [("type", "inv"), ("arg", fExprToJson enc x)]
+  | .ofU64 n => Json.mkObj [("type", "ofU64"), ("arg", u64ExprToJson enc n)]
+  | .ite c t e => Json.mkObj [("type", "ite"),
+      ("cond", bExprToJson enc c), ("then", fExprToJson enc t), ("else", fExprToJson enc e)]
+  | .listGet xs i => Json.mkObj [("type", "listGet"),
+      ("items", Json.arr (fExprListToJson enc xs).toArray), ("index", u64ExprToJson enc i)]
+  | .dataGet key n row col => Json.mkObj [("type", "dataGet"),
       ("table", Lean.toJson key), ("width", Lean.toJson n),
-      ("row", ← u64ExprToJson enc row), ("col", Lean.toJson col.val)]
-  | .localVar _ => throw "unsupported witness field node: localVar"
-  | .ite _ _ _ => throw "unsupported witness field node: ite"
-  | .listGet _ _ => throw "unsupported witness field node: listGet"
-  | .dataGet _ _ _ _ => throw "unsupported witness field node: dataGet"
+      ("row", u64ExprToJson enc row), ("col", Lean.toJson col.val)]
+  | .hintGet key n row col => Json.mkObj [("type", "hintGet"),
+      ("table", Lean.toJson key), ("width", Lean.toJson n),
+      ("row", u64ExprToJson enc row), ("col", Lean.toJson col.val)]
 
-private def u64ExprToJson [ToJson F] (enc : AssignedCell F → Json) : U64Expr F → Except String Json
-  | .const n => pure (Json.mkObj [("type", "const"), ("value", Lean.toJson n.toNat)])
-  | .val x => return Json.mkObj [("type", "val"), ("arg", ← fExprToJson enc x)]
-  | .add x y => return Json.mkObj [("type", "add"), ("lhs", ← u64ExprToJson enc x), ("rhs", ← u64ExprToJson enc y)]
-  | .mul x y => return Json.mkObj [("type", "mul"), ("lhs", ← u64ExprToJson enc x), ("rhs", ← u64ExprToJson enc y)]
-  | .div x y => return Json.mkObj [("type", "div"), ("lhs", ← u64ExprToJson enc x), ("rhs", ← u64ExprToJson enc y)]
-  | .mod x y => return Json.mkObj [("type", "mod"), ("lhs", ← u64ExprToJson enc x), ("rhs", ← u64ExprToJson enc y)]
-  | .land x y => return Json.mkObj [("type", "and"), ("lhs", ← u64ExprToJson enc x), ("rhs", ← u64ExprToJson enc y)]
-  | .lor x y => return Json.mkObj [("type", "or"), ("lhs", ← u64ExprToJson enc x), ("rhs", ← u64ExprToJson enc y)]
-  | .lxor x y => return Json.mkObj [("type", "xor"), ("lhs", ← u64ExprToJson enc x), ("rhs", ← u64ExprToJson enc y)]
-  | .shiftL x y => return Json.mkObj [("type", "shiftLeft"), ("lhs", ← u64ExprToJson enc x), ("rhs", ← u64ExprToJson enc y)]
-  | .shiftR x y => return Json.mkObj [("type", "shiftRight"), ("lhs", ← u64ExprToJson enc x), ("rhs", ← u64ExprToJson enc y)]
-  | .idx => throw "unsupported witness u64 node: idx"
-  | .localVar _ => throw "unsupported witness u64 node: localVar"
-  | .ite _ _ _ => throw "unsupported witness u64 node: ite"
+private def fExprListToJson [ToJson F] (enc : AssignedCell F → Json) : List (FExpr F) → List Json
+  | [] => []
+  | x :: xs => fExprToJson enc x :: fExprListToJson enc xs
+
+private def u64ExprToJson [ToJson F] (enc : AssignedCell F → Json) : U64Expr F → Json
+  | .const n => Json.mkObj [("type", "const"), ("value", Lean.toJson n.toNat)]
+  | .val x => Json.mkObj [("type", "val"), ("arg", fExprToJson enc x)]
+  | .idx => Json.mkObj [("type", "idx")]
+  | .localVar i => Json.mkObj [("type", "localVar"), ("index", Lean.toJson i)]
+  | .add x y => Json.mkObj [("type", "add"), ("lhs", u64ExprToJson enc x), ("rhs", u64ExprToJson enc y)]
+  | .mul x y => Json.mkObj [("type", "mul"), ("lhs", u64ExprToJson enc x), ("rhs", u64ExprToJson enc y)]
+  | .div x y => Json.mkObj [("type", "div"), ("lhs", u64ExprToJson enc x), ("rhs", u64ExprToJson enc y)]
+  | .mod x y => Json.mkObj [("type", "mod"), ("lhs", u64ExprToJson enc x), ("rhs", u64ExprToJson enc y)]
+  | .land x y => Json.mkObj [("type", "and"), ("lhs", u64ExprToJson enc x), ("rhs", u64ExprToJson enc y)]
+  | .lor x y => Json.mkObj [("type", "or"), ("lhs", u64ExprToJson enc x), ("rhs", u64ExprToJson enc y)]
+  | .lxor x y => Json.mkObj [("type", "xor"), ("lhs", u64ExprToJson enc x), ("rhs", u64ExprToJson enc y)]
+  | .shiftL x y => Json.mkObj [("type", "shiftLeft"), ("lhs", u64ExprToJson enc x), ("rhs", u64ExprToJson enc y)]
+  | .shiftR x y => Json.mkObj [("type", "shiftRight"), ("lhs", u64ExprToJson enc x), ("rhs", u64ExprToJson enc y)]
+  | .ite c t e => Json.mkObj [("type", "ite"),
+      ("cond", bExprToJson enc c), ("then", u64ExprToJson enc t), ("else", u64ExprToJson enc e)]
+
+private def bExprToJson [ToJson F] (enc : AssignedCell F → Json) : BExpr F → Json
+  | .true => Json.mkObj [("type", "true")]
+  | .false => Json.mkObj [("type", "false")]
+  | .feq x y => Json.mkObj [("type", "eq"), ("lhs", fExprToJson enc x), ("rhs", fExprToJson enc y)]
+  | .neq x y => Json.mkObj [("type", "u64Eq"), ("lhs", u64ExprToJson enc x), ("rhs", u64ExprToJson enc y)]
+  | .lt x y => Json.mkObj [("type", "u64Lt"), ("lhs", u64ExprToJson enc x), ("rhs", u64ExprToJson enc y)]
+  | .flt x y => Json.mkObj [("type", "lt"), ("lhs", fExprToJson enc x), ("rhs", fExprToJson enc y)]
+  | .bit x i => Json.mkObj [("type", "bit"), ("arg", fExprToJson enc x), ("bit", Lean.toJson i)]
+  | .not b => Json.mkObj [("type", "not"), ("arg", bExprToJson enc b)]
+  | .and x y => Json.mkObj [("type", "and"), ("lhs", bExprToJson enc x), ("rhs", bExprToJson enc y)]
 
 end
 
-/-- An assignment as `[kind, column, row, program]`, in upstream Clean's expression schema with
-cells at absolute rows and constants as decimal strings. Rejects programs outside the fragment
-implemented by `examples/prove.rs`. -/
+private def stepToJson [ToJson F] (enc : AssignedCell F → Json) :
+    Witgen.StepOver F (AssignedCell F) → Json
+  | .letF e => Json.mkObj [("kind", "field"), ("expr", fExprToJson enc e)]
+  | .letU e => Json.mkObj [("kind", "u64"), ("expr", u64ExprToJson enc e)]
+
+/-- Element 0 of a non-empty structured vector output at `idx = 0`, matching `VExprOver.eval` in
+Halo2's `WitgenEnv` (`get _ _ = 0`). -/
+def vExprHead : {n : Nat} → Witgen.VExprOver F (AssignedCell F) n → 0 < n → FExpr F
+  | _, .lit es, h => es[0]'h
+  | _, .mapRange _ body, _ => body
+  | _, .envRange _, _ => .const 0
+  | _, .bitsOf x, _ => .ite (.bit x 0) (.const 1) (.const 0)
+  | _, .append (m := m) a b, h =>
+      if hm : 0 < m then vExprHead a hm else vExprHead b (by omega)
+
+/-- An assignment as `[kind, column, row, program]` (or `[kind, column, row, program, steps]` when
+`let`-steps are present), in upstream Clean's expression schema with cells at absolute rows and
+constants as decimal strings. Accepts every structured `.ir` program and rejects only `.native`
+Lean closures. -/
 def assignmentJson (place : RegionIndex → Nat) (a : Assignment F) : Except String Json := do
-  let .ir [] (.lit es) := a.program | throw "witness program outside the admitted fragment"
-  let some e := es.toList.head? | throw "empty witness program"
+  let .ir steps out := a.program | throw "native witness closure cannot be exported"
+  let e := vExprHead out (by omega)
   letI : ToJson F := ⟨fun c => toString (scalarNat c)⟩
   let cell (c : AssignedCell F) :=
     let (kind, column, row) := Fast.key (AssignedCell.address place c)
     Json.mkObj [("kind", kind), ("column", column), ("row", row)]
   let (kind, column, row) := Fast.key a.destination
-  return Json.arr #[kind, column, row, ← fExprToJson cell e]
+  if steps.isEmpty then
+    return Json.arr #[kind, column, row, fExprToJson cell e]
+  else
+    return Json.arr #[kind, column, row, fExprToJson cell e,
+      Json.arr (steps.map (stepToJson cell)).toArray]
 
 /-- Validate and serialize `ops` at placement `starts` into the `witgen.json` payload, returning
 the JSON alongside the seeded fixed tables and fixed cells for Lean's evaluation cross-check. -/
