@@ -1,8 +1,7 @@
 import Midnight.SHA256.MultiBlock.Preimage
 import Midnight.SHA256.Admission.Activation
 
-/-! Admission's region facts for the 134-byte circuit, by composition over the gadgets (work in
-progress: the gadgets are done, the body is not): every
+/-! Admission's region facts for the 134-byte circuit, by composition over the gadgets : every
 region's selector activations are closed (each enable emits all its gates and lookups), lookups are
 enabled by their master selector only, and no region has a deferred constant or an instance copy.
 All four hold of `enable` and of single assignments and copies, and survive concatenation. -/
@@ -187,31 +186,29 @@ def OpGood : Operation F → Prop
   | .region _ body => Good body
   | _ => True
 
-abbrev Build := WitnessCircuit.Build
-
-def BGood {α : Type} (x : Build α) : Prop :=
+def BGood {α : Type} (x : WitnessCircuit.Build α) : Prop :=
   ∀ cache self, ((x.run cache).operations self).Forall OpGood
 
-theorem BGood.bind {α β : Type} {x : Build α} {f : α → Build β} (hx : BGood x)
+theorem BGood.bind {α β : Type} {x : WitnessCircuit.Build α} {f : α → WitnessCircuit.Build β} (hx : BGood x)
     (hf : ∀ a, BGood (f a)) : BGood (x >>= f) := by
   intro cache self
   change (((x.run cache) >>= fun p => (f p.1).run p.2).operations self).Forall OpGood
   rw [Circuit.operations_bind, List.forall_append]
   exact ⟨hx cache self, hf _ _ _⟩
 
-theorem BGood.pure {α : Type} (a : α) : BGood (Pure.pure a : Build α) := fun _ _ => trivial
+theorem BGood.pure {α : Type} (a : α) : BGood (Pure.pure a : WitnessCircuit.Build α) := fun _ _ => trivial
 
-theorem BGood.get : BGood (get : Build WitnessCircuit.Cache) := fun _ _ => trivial
+theorem BGood.get : BGood (get : WitnessCircuit.Build WitnessCircuit.Cache) := fun _ _ => trivial
 
 theorem BGood.modify (g : WitnessCircuit.Cache → WitnessCircuit.Cache) :
-    BGood (modify g : Build PUnit) := fun _ _ => trivial
+    BGood (modify g : WitnessCircuit.Build PUnit) := fun _ _ => trivial
 
 theorem BGood.region {α : Type} (name : String) {body : WitnessCircuit.Region α}
     (h : RGood body) : BGood (WitnessCircuit.region name body) :=
   fun _ self => (h self : Good _)
 
 theorem BGood.forIn_list {α β : Type} (xs : List α) (init : β)
-    (step : α → β → Build (ForInStep β)) (h : ∀ x acc, BGood (step x acc)) :
+    (step : α → β → WitnessCircuit.Build (ForInStep β)) (h : ∀ x acc, BGood (step x acc)) :
     BGood (forIn xs init step) := by
   induction xs generalizing init with
   | nil => exact BGood.pure init
@@ -223,13 +220,13 @@ theorem BGood.forIn_list {α β : Type} (xs : List α) (init : β)
     | yield b => exact ih b
 
 theorem BGood.forIn_array {α β : Type} (xs : Array α) (init : β)
-    (step : α → β → Build (ForInStep β)) (h : ∀ x acc, BGood (step x acc)) :
+    (step : α → β → WitnessCircuit.Build (ForInStep β)) (h : ∀ x acc, BGood (step x acc)) :
     BGood (forIn xs init step) := by
   rw [← Array.forIn_toList]
   exact BGood.forIn_list _ _ _ h
 
 theorem BGood.forIn_range {β : Type} (r : Std.Legacy.Range) (init : β)
-    (step : Nat → β → Build (ForInStep β)) (h : ∀ x acc, BGood (step x acc)) :
+    (step : Nat → β → WitnessCircuit.Build (ForInStep β)) (h : ∀ x acc, BGood (step x acc)) :
     BGood (forIn r init step) := by
   rw [Std.Legacy.Range.forIn_eq_forIn_range']
   exact BGood.forIn_list _ _ _ h
@@ -345,7 +342,46 @@ theorem blockFromBytes (bytes : Array WitnessCircuit.Cell) :
     exact BGood.pure _
   · exact BGood.pure _
 
--- Open: `initialState`, the body and `synthesize_good`. Each `BGood.bind` after the first in a
--- `do` block times out in unification here, though the same steps go through in `compress`.
+attribute [local irreducible] BGood WitnessCircuit.constant WitnessCircuit.constantPair
+  WitnessCircuit.constantWord WitnessCircuit.linearCombination WitnessCircuit.blockFromBytes
+  MultiBlock.WitnessCircuit.compress MultiBlock.WitnessCircuit.pad
+  MultiBlock.WitnessCircuit.assignBytes SHA256.Semantics.Digest.serialize in
+theorem initialState : BGood WitnessCircuit.initialState := by
+  unfold WitnessCircuit.initialState
+  refine BGood.bind (constantWord _ _) fun _ => ?_
+  refine BGood.bind (constantPair _) fun _ => ?_
+  refine BGood.bind (constantPair _) fun _ => ?_
+  refine BGood.bind (constant _) fun _ => ?_
+  refine BGood.bind (constantWord _ _) fun _ => ?_
+  refine BGood.bind (constantPair _) fun _ => ?_
+  refine BGood.bind (constantPair _) fun _ => ?_
+  refine BGood.bind (constant _) fun _ => ?_
+  exact BGood.pure _
+
+attribute [local irreducible] BGood WitnessCircuit.constant WitnessCircuit.constantPair
+  WitnessCircuit.constantWord WitnessCircuit.linearCombination WitnessCircuit.blockFromBytes
+  MultiBlock.WitnessCircuit.compress MultiBlock.WitnessCircuit.pad
+  MultiBlock.WitnessCircuit.assignBytes SHA256.Semantics.Digest.serialize in
+theorem body (input : Vector (WitgenIR F 1) 134) : BGood (MultiBlock.WitnessCircuit.body input) := by
+  rw [MultiBlock.Body.source_body]
+  refine BGood.bind (assignBytes input) fun bytes => ?_
+  unfold MultiBlock.Body.suffix
+  refine BGood.bind initialState fun init => ?_
+  refine BGood.bind (pad bytes) fun padded => ?_
+  refine BGood.bind ?_ fun final => serialize _
+  unfold MultiBlock.Body.blocks
+  refine BGood.forIn_list _ _ _ fun b state => ?_
+  refine BGood.bind ?_ fun _ => BGood.pure _
+  unfold MultiBlock.Body.step
+  refine BGood.bind (blockFromBytes _) fun block => ?_
+  exact compress _ _
+
+attribute [local irreducible] MultiBlock.WitnessCircuit.body in
+/-- Every region of the 134-byte synthesis is good, at any offset. -/
+theorem synthesize_good (self : RegionIndex) :
+    ((MultiBlock.WitnessCircuit.synthesize MultiBlock.Preimage.privatePrograms).operations self).Forall
+      OpGood := by
+  rw [MultiBlock.Preimage.synthesize_operations]
+  exact body MultiBlock.Preimage.privatePrograms [] self
 
 end Midnight.SHA256.MultiBlock.RegionGood
