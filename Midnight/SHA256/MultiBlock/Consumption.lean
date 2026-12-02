@@ -1916,4 +1916,36 @@ theorem consumed (self : RegionIndex) :
   rw [MultiBlock.Preimage.synthesize_operations]
   exact Operations.AssignedFrom.append hr (tables_readsAssigned _ _)
 
+/-- With the digest published from cells of the synthesis's output, before the tables. -/
+theorem consumed_published (self n : RegionIndex) (cells : Array WitnessCircuit.Cell)
+    (hcells : ∀ c ∈ cells.toList,
+      c ∈ ((MultiBlock.WitnessCircuit.synthesize MultiBlock.Preimage.privatePrograms).output self).toList) :
+    ((MultiBlock.WitnessCircuit.synthesize MultiBlock.Preimage.privatePrograms).operations self ++
+      ((Semantics.Preimage.expose cells).operations n ++
+        Semantics.Preimage.tables.operations
+          (self + ((MultiBlock.WitnessCircuit.synthesize MultiBlock.Preimage.privatePrograms).operations
+            self).regionCount))).ConsumedCellsAssigned self [] := by
+  have hbody := buildLawful_body_mb [] self [] (fun _ h => nomatch h) trivial
+  obtain ⟨hr, _, _, hout⟩ := hbody
+  rw [MultiBlock.Preimage.synthesize_operations]
+  refine Operations.AssignedFrom.append hr ?_
+  have hexpose : ∀ m, (Semantics.Preimage.expose cells).operations n =
+      (Semantics.Preimage.expose cells).operations m := by
+    intro m; rw [Semantics.Preimage.expose_operations, Semantics.Preimage.expose_operations]
+  rw [hexpose (self + ((MultiBlock.WitnessCircuit.body MultiBlock.Preimage.privatePrograms [] ).operations
+    self).regionCount)]
+  refine Operations.AssignedFrom.append ?_ ?_
+  · refine expose_readsAssigned _ _ _ fun c hc => ?_
+    have := hcells c hc
+    rw [MultiBlock.Preimage.synthesize_output] at this
+    exact hout c this
+  · rw [Semantics.Preimage.expose_operations]
+    have zero : ∀ (xs : List Nat), Operations.regionCount
+        (xs.map fun i => Operation.constrainInstance cells[i]!.cell ⟨1⟩ i : Operations F) = 0 := by
+      intro xs; induction xs with
+      | nil => rfl
+      | cons _ _ ih => exact ih
+    rw [zero, Nat.add_zero]
+    exact tables_readsAssigned _ _
+
 end Midnight.SHA256.Semantics.Consumption
