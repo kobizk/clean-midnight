@@ -42,6 +42,21 @@ theorem synthesize_observe (offset : Nat) :
       offset) = bodyShapes := by
   rw [synthesize_operations, bodyShapes_eq]
 
+theorem regionCount_observe (ops : Operations F) :
+    ops.regionCount = (SimpleShapes.observe ops).length := by
+  induction ops with
+  | nil => rfl
+  | cons op rest ih =>
+    cases op <;> simp only [Operations.regionCount, SimpleShapes.observe, List.length_cons, ih] <;>
+      omega
+
+/-- 1,932 regions at every offset. -/
+theorem synthesize_regions (offset : Nat) :
+    ((MultiBlock.WitnessCircuit.synthesize Preimage.privatePrograms).operations offset).regionCount =
+      1932 := by
+  rw [regionCount_observe, synthesize_observe]
+  decide +kernel
+
 set_option maxRecDepth 100000 in
 theorem planned_rows : V1.slottedSummaryEndFrom bodyShapes (SimpleShapes.starts bodyShapes) = 5745 := by
   decide +kernel
