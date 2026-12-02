@@ -22,16 +22,21 @@ def assignBytes {n : Nat} (input : Vector (WitgenIR F 1) n) : Build (Array Cell)
       assignAdvice ⟨1⟩ 0 program)
   return bytes
 
-/-- Rust's `pad`: `0x80`, `k / 8` zero bytes with `k = 512 - (8n + 65) mod 512`, then the bit
-length as eight big-endian bytes. The zero constant is assigned even when `k / 8 = 0`, as
+/-- The number of zero bytes Rust's `pad` appends after `0x80`: `k / 8` with
+`k = 512 - (bits + 65) mod 512`. -/
+def zeroCount (bits : Nat) : Nat := (512 - (bits + 65) % 512) / 8
+
+/-- The bit length as eight big-endian bytes, `u64::to_be_bytes`. -/
+def lengthBytes (bits : Nat) : Array Nat :=
+  #[56, 48, 40, 32, 24, 16, 8, 0].map fun shift => bits / 2 ^ shift % 256
+
+/-- Rust's `pad`. The zero constant is assigned even when no zero byte is appended, as
 `vec![x; 0]` still evaluates `x`. -/
 def pad (bytes : Array Cell) : Build (Array Cell) := do
-  let bits := 8 * bytes.size
   let one ← constant 128
   let zero ← constant 0
-  let mut output := bytes.push one ++ Array.replicate ((512 - (bits + 65) % 512) / 8) zero
-  for shift in #[56, 48, 40, 32, 24, 16, 8, 0] do
-    output := output.push (← constant (bits / 2 ^ shift % 256))
+  let mut output := bytes.push one ++ Array.replicate (zeroCount (8 * bytes.size)) zero
+  for byte in lengthBytes (8 * bytes.size) do output := output.push (← constant byte)
   return output
 
 /-- `CompressionState::add`: the same eight A/E preparations as `addStates`, keeping the
