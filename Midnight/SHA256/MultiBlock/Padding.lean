@@ -79,12 +79,12 @@ theorem pad_complete (bytes : Array Cell) (cache : Cache) (self : RegionIndex)
     exact ⟨h2.1, (constantLoop_complete _ _ _ _ env h2.2.2 hw2.2).1⟩
   exact ⟨hc, pad_sound bytes cache self env.toEnvironment hcache hc⟩
 
-/-- At 247 bytes: `0x80`, no zero byte, and 1976 = `0x07B8`. -/
-theorem paddedFields_247 (bytes : Array F) (hsize : bytes.size = 247) :
-    paddedFields bytes = bytes.push 128 ++ #[0, 0, 0, 0, 0, 0, 7, 184] := by
-  have zeros : MultiBlock.WitnessCircuit.zeroCount (8 * 247) = 0 := by decide
-  have length : (MultiBlock.WitnessCircuit.lengthBytes (8 * 247)).map (fun n : Nat => (n : F)) =
-      #[0, 0, 0, 0, 0, 0, 7, 184] := by decide +kernel
-  simp only [paddedFields, hsize, zeros, length, Array.replicate_zero, Array.append_empty]
+/-- At 134 bytes: `0x80`, 49 zero bytes, and 1072 = `0x0430`. -/
+theorem paddedFields_134 (bytes : Array F) (hsize : bytes.size = 134) :
+    paddedFields bytes = bytes.push 128 ++ Array.replicate 49 0 ++ #[0, 0, 0, 0, 0, 0, 4, 48] := by
+  have zeros : MultiBlock.WitnessCircuit.zeroCount (8 * 134) = 49 := by decide
+  have length : (MultiBlock.WitnessCircuit.lengthBytes (8 * 134)).map (fun n : Nat => (n : F)) =
+      #[0, 0, 0, 0, 0, 0, 4, 48] := by decide +kernel
+  simp only [paddedFields, hsize, zeros, length]
 
 end Midnight.SHA256.MultiBlock.Padding

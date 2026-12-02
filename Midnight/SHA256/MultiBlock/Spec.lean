@@ -1,19 +1,20 @@
 import Midnight.SHA256.Spec
 
 /-!
-The 247-byte statement. 247 ≡ 55 (mod 64), so SHA-256 padding adds `0x80`, no zero bytes and the
-bit length 1976 = `0x07B8`: exactly four blocks. The reference is Clean's `Specs.SHA256.sha256`;
-`pad_eq_blocks` only names its four blocks for the circuit proofs.
+The 134-byte statement, the length mainnet `ZswapOutput` hashes. SHA-256 padding adds `0x80`, 49
+zero bytes and the bit length 1072 = `0x0430`: three blocks, the last carrying 6 message bytes. The
+reference is Clean's `Specs.SHA256.sha256`; `pad_eq_blocks` only names its blocks for the circuit
+proofs.
 -/
 namespace Midnight.SHA256.MultiBlock.Spec
 
-abbrev Message := Vector Nat 247
+abbrev Message := Vector Nat 134
 
-def Bytes (message : Message) : Prop := ∀ i : Fin 247, message[i] < 256
+def Bytes (message : Message) : Prop := ∀ i : Fin 134, message[i] < 256
 
-/-- The message, `0x80` and the 64-bit big-endian bit length; 256 bytes. -/
+/-- The message, `0x80`, the zeros and the 64-bit big-endian bit length; 192 bytes. -/
 def paddedBytes (message : Message) : List Nat :=
-  message.toList ++ [128] ++ [0, 0, 0, 0, 0, 0, 7, 184]
+  message.toList ++ [128] ++ List.replicate 49 0 ++ [0, 0, 0, 0, 0, 0, 4, 48]
 
 def blockBytes (message : Message) (index : Nat) : Vector Nat 64 :=
   Vector.mapFinRange 64 fun j => (paddedBytes message).getD (64 * index + j.val) 0
@@ -22,7 +23,7 @@ def block (message : Message) (index : Nat) : Vector Nat 16 :=
   Specs.SHA256.bytesToBlock (blockBytes message index)
 
 def blocks (message : Message) : List (Vector Nat 16) :=
-  (List.range 4).map (block message)
+  (List.range 3).map (block message)
 
 theorem pad_eq_blocks (message : Message) :
     Specs.SHA256.pad message.toList = blocks message := by
