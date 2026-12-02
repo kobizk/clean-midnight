@@ -281,4 +281,21 @@ theorem extractedMessage_cells (self : RegionIndex) (env : Placed Environment F)
     Vector.getElem_mapFinRange, Vector.getElem_ofFn, PrepareCircuit.cellValue]
   rw [Inputs.assignBytes_cell privatePrograms [] self ⟨i, hi⟩]
 
+/-- A 134-byte message as the hint; every other query returns no row. -/
+def hintFor (message : Spec.Message) : ProverHint F := fun key count =>
+  if key = hintKey ∧ count = 134 then
+    #[Vector.ofFn fun i => (message.toArray[i.val]! : F)] else #[]
+
+theorem hintFor_message (message : Spec.Message) (bytes : Spec.Bytes message) :
+    hintMessage (hintFor message) = message := by
+  unfold hintMessage
+  apply Vector.ext
+  intro i hi
+  have bound : message[i] < BLS12_381.scalarFieldSize :=
+    (bytes ⟨i, hi⟩).trans (by norm_num [BLS12_381.scalarFieldSize])
+  simp only [hintFields, hintFor, and_self, ↓reduceIte, Array.getElem?_eq_getElem,
+    Array.size_singleton, Nat.zero_lt_succ, Array.getElem_singleton, Option.getD_some,
+    Vector.getElem_map, Vector.getElem_ofFn, getElem!_pos message.toArray i (by simpa using hi),
+    ZMod.val_natCast, Vector.getElem_toArray, Nat.mod_eq_of_lt bound]
+
 end Midnight.SHA256.MultiBlock.Preimage
