@@ -1,0 +1,17 @@
+import Midnight.SHA256.MultiBlock.CheckpointShapeChecks.Group0
+import Midnight.SHA256.MultiBlock.CheckpointShapeChecks.Group1
+import Midnight.SHA256.MultiBlock.CheckpointShapeChecks.Group2
+import Midnight.SHA256.MultiBlock.CheckpointShapeChecks.Group3
+import Midnight.SHA256.MultiBlock.CheckpointShapeChecks.Group4
+import Midnight.SHA256.MultiBlock.CheckpointShapeChecks.Group5
+import Midnight.SHA256.MultiBlock.CheckpointShapeChecks.Group6
+import Midnight.SHA256.MultiBlock.CheckpointShapeChecks.Group7
+import Midnight.SHA256.MultiBlock.CheckpointShapeChecks.Group8
+import Midnight.SHA256.MultiBlock.CheckpointShapeChecks.Group9
+import Midnight.SHA256.MultiBlock.CheckpointShapeChecks.Group10
+import Midnight.SHA256.MultiBlock.CheckpointShapeChecks.Group11
+import Midnight.SHA256.MultiBlock.CheckpointShapeChecks.Group12
+import Midnight.SHA256.MultiBlock.CheckpointShapeChecks.Group13
+import Midnight.SHA256.MultiBlock.CheckpointShapeChecks.Group14
+import Midnight.SHA256.MultiBlock.CheckpointShapeChecks.Group15
+import Midnight.SHA256.MultiBlock.CheckpointShapeChecks.Group16
