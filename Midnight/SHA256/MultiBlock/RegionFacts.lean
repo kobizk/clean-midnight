@@ -8,12 +8,12 @@ advice and fixed writes hit distinct cells. Activations stay opaque and are disc
 namespace Midnight.SHA256.MultiBlock.RegionFacts
 open Halo2 Lean Elab Command
 
-/-- Fixed columns 0–15 and the nine equality-enabled columns of `configured`. -/
+/-- Fixed columns 0–15 and the nine equality-enabled columns of `configured`, in its order. -/
 def fixedColumns : List (Column .fixed) := (List.range 16).map (⟨·⟩)
 def permutationColumns : List AnyColumn :=
   [(⟨9⟩ : Column .fixed).toAny, (⟨0⟩ : Column .advice).toAny, (⟨1⟩ : Column .advice).toAny,
    (⟨2⟩ : Column .advice).toAny, (⟨3⟩ : Column .advice).toAny, (⟨4⟩ : Column .advice).toAny,
-   (⟨5⟩ : Column .advice).toAny, (⟨6⟩ : Column .advice).toAny, (⟨7⟩ : Column .advice).toAny]
+   (⟨0⟩ : Column .instance).toAny, (⟨1⟩ : Column .instance).toAny, (⟨5⟩ : Column .advice).toAny]
 
 def fixedWrite : RegionOperation F → List (Column .fixed × Nat)
   | .assignFixed column row _ => [(column, row)]
